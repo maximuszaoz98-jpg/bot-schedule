@@ -29,32 +29,39 @@ def get_download_link():
     chrome_options = Options()
     chrome_options.add_argument("--headless=new")
     chrome_options.add_argument("--no-sandbox")
-    chrome_options.add_argument("--disable-dev-shm-usage") # Важно для серверов с малым объемом памяти
-    chrome_options.add_argument("--single-process")        # Снижает потребление памяти
+    chrome_options.add_argument("--disable-dev-shm-usage")
+    chrome_options.add_argument("--single-process")
     chrome_options.add_argument("--disable-gpu")
-    
-    # Для работы на сервере Linux (Bothost) нужен путь к Chrome
-    # Если локально на Windows, эта строка не помешает, так как мы используем webdriver_manager
     chrome_options.binary_location = "/usr/bin/google-chrome" 
     
     try:
-        # webdriver_manager скачает драйвер, если его нет
         service = Service(ChromeDriverManager().install())
         driver = webdriver.Chrome(service=service, options=chrome_options)
         
+        print(f"Открываем страницу: {PAGE_URL}")
         driver.get(PAGE_URL)
-        time.sleep(5) # Ждем загрузки страницы
+        time.sleep(10) # Увеличили паузу до 10 секунд, чтобы таблица точно прогрузилась
         
+        # --- ОТЛАДКА: Выводим HTML страницы, чтобы понять, что видит бот ---
+        print("=== НАЧАЛО HTML СТРАНИЦЫ ===")
+        print(driver.page_source[:2000]) # Первые 2000 символов
+        print("=== КОНЕЦ HTML СТРАНИЦЫ ===")
+        # -----------------------------------------------------------------
+
         links = driver.find_elements(By.TAG_NAME, "a")
+        print(f"Найдено ссылок на странице: {len(links)}")
+        
         for link in links:
             href = link.get_attribute("href")
             if href and ".xlsx" in href:
-                print(f"Найдена ссылка: {href}")
+                print(f"УСПЕХ: Найдена ссылка: {href}")
                 filename = href.split('/')[-1] 
                 return href, filename
+        
+        print("Ссылка на .xlsx не найдена среди тегов <a>.")
         return None, None
     except Exception as e:
-        print(f"Ошибка при поиске ссылки: {e}")
+        print(f"КРИТИЧЕСКАЯ ОШИБКА при поиске ссылки: {e}")
         return None, None
     finally:
         try:
