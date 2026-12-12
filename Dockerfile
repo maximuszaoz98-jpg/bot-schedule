@@ -1,7 +1,7 @@
 FROM python:3.11-slim
 
-# Устанавливаем системные зависимости и библиотеки для Chrome
-RUN apt-get update && apt-get install -y \
+# Устанавливаем системные зависимости и библиотеки для Chrome (без libgconf-2-4)
+RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     unzip \
     libnss3 \
@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y \
     libatk-bridge2.0-0 \
     libgtk-3-0 \
     libgbm1 \
-    libgconf-2-4 \
+    fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
 # Скачиваем и устанавливаем Google Chrome напрямую (без apt-репозитория)
