@@ -89,15 +89,19 @@ def download_file(url, filename='schedule.xlsx', retries=3):
             for old_file in glob.glob('schedule*.xlsx'):
                 os.remove(old_file)
 
-            chrome_options = Options()
-            chrome_options.add_argument("--headless=new")
-            chrome_options.add_argument("--no-sandbox")
-            chrome_options.add_argument("--disable-dev-shm-usage")
-            chrome_options.add_argument("--disable-gpu")
-            chrome_options.add_argument("--disable-extensions")
-            chrome_options.add_argument("--disable-plugins")
-            chrome_options.add_argument("--single-process")
-            chrome_options.binary_location = "/usr/bin/google-chrome"
+                chrome_options = Options()
+    chrome_options.add_argument("--headless=new")
+    chrome_options.add_argument("--no-sandbox")
+    # Эти два параметра критически важны для Docker:
+    chrome_options.add_argument("--disable-dev-shm-usage") # Использовать диск вместо /dev/shm (маленький размер в Docker)
+    chrome_options.add_argument("--disable-gpu")
+    # Отключаем лишние функции, чтобы снизить потребление памяти:
+    chrome_options.add_argument("--disable-extensions")
+    chrome_options.add_argument("--disable-plugins")
+    chrome_options.add_argument("--blink-settings=imagesEnabled=false") # Не грузить картинки (сайту они не нужны)
+    chrome_options.add_argument("--single-process") # Запуск в одном процессе (меньше памяти)
+    
+    chrome_options.binary_location = "/usr/bin/google-chrome" 
             
             download_dir = os.getcwd()
             prefs = {
