@@ -6,7 +6,7 @@ import glob
 import asyncio
 import urllib.parse
 import logging
-logging.basicConfig(filename='bot.log', level=logging.INFO, format='%(asctime)s - %(message)s')
+
 from telegram import Update
 from telegram.ext import Application, MessageHandler, filters, ContextTypes
 from selenium import webdriver
@@ -16,53 +16,58 @@ from selenium.webdriver.common.by import By
 from webdriver_manager.chrome import ChromeDriverManager
 
 # ================= НАСТРОЙКИ =================
-# Токен лучше брать из переменных окружения на сервере, 
-# но для простоты пока оставим так (не публикуйте этот файл в открытый доступ!)
 BOT_TOKEN = '9112832637:AAGQtZL7TC9YXJwv4bbCqG2-GeAp3s_T2F0' 
 GROUP_NAME = 'АВТ-112'    
 PAGE_URL = 'https://phystech.pro/студент/расписание/' 
 # ============================================
 
+# Настройка логирования в файл (на случай, если консоль не показывает вывод)
+logging.basicConfig(filename='bot.log', level=logging.INFO, format='%(asctime)s - %(message)s')
+
 def get_download_link():
     """Открывает сайт и находит актуальную ссылку на Excel-файл + имя файла."""
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] Ищем ссылку на сайте...")
+    logging.info(f"Ищем ссылку на сайте...")
     
     chrome_options = Options()
     chrome_options.add_argument("--headless=new")
     chrome_options.add_argument("--no-sandbox")
-    chrome_options.add_argument("--disable-dev-shm-usage")
-    chrome_options.add_argument("--single-process")
+    chrome_options.add_argument("--disable-dev-shm-usage") # Важно для Docker
     chrome_options.add_argument("--disable-gpu")
+    chrome_options.add_argument("--disable-extensions")
+    chrome_options.add_argument("--disable-plugins")
+    chrome_options.add_argument("--blink-settings=imagesEnabled=false") # Не грузить картинки
+    chrome_options.add_argument("--single-process") # Снижает потребление памяти
+    
     chrome_options.binary_location = "/usr/bin/google-chrome" 
     
     try:
         service = Service(ChromeDriverManager().install())
         driver = webdriver.Chrome(service=service, options=chrome_options)
         
-        print(f"Открываем страницу: {PAGE_URL}")
+        logging.info(f"Открываем страницу: {PAGE_URL}")
         driver.get(PAGE_URL)
-        time.sleep(10) # Увеличили паузу до 10 секунд, чтобы таблица точно прогрузилась
+        time.sleep(10) # Ждем загрузки
         
-        # --- ОТЛАДКА: Выводим HTML страницы, чтобы понять, что видит бот ---
-        print("=== НАЧАЛО HTML СТРАНИЦЫ ===")
-        print(driver.page_source[:2000]) # Первые 2000 символов
-        print("=== КОНЕЦ HTML СТРАНИЦЫ ===")
-        # -----------------------------------------------------------------
+        # --- ОТЛАДКА: Выводим HTML страницы в лог ---
+        logging.info("=== НАЧАЛО HTML СТРАНИЦЫ ===")
+        logging.info(driver.page_source[:2000]) 
+        logging.info("=== КОНЕЦ HTML СТРАНИЦЫ ===")
+        # ---------------------------------------------
 
         links = driver.find_elements(By.TAG_NAME, "a")
-        print(f"Найдено ссылок на странице: {len(links)}")
+        logging.info(f"Найдено ссылок на странице: {len(links)}")
         
         for link in links:
             href = link.get_attribute("href")
             if href and ".xlsx" in href:
-                print(f"УСПЕХ: Найдена ссылка: {href}")
+                logging.info(f"УСПЕХ: Найдена ссылка: {href}")
                 filename = href.split('/')[-1] 
                 return href, filename
         
-        print("Ссылка на .xlsx не найдена среди тегов <a>.")
+        logging.info("Ссылка на .xlsx не найдена среди тегов <a>.")
         return None, None
     except Exception as e:
-        print(f"КРИТИЧЕСКАЯ ОШИБКА при поиске ссылки: {e}")
+        logging.error(f"КРИТИЧЕСКАЯ ОШИБКА при поиске ссылки: {e}")
         return None, None
     finally:
         try:
@@ -73,12 +78,12 @@ def get_download_link():
 def download_file(url, filename='schedule.xlsx', retries=3):
     """Скачивает файл по найденной ссылке."""
     if not url:
-        print("Ошибка: ссылка пустая (None).")
+        logging.error("Ошибка: ссылка пустая (None).")
         return False
 
     for attempt in range(retries):
         try:
-            print(f"[{datetime.now().strftime('%H:%M:%S')}] Скачиваем файл ({attempt + 1}/{retries})...")
+            logging.info(f"Скачиваем файл ({attempt + 1}/{retries})...")
             if os.path.exists(filename):
                 os.remove(filename)
             for old_file in glob.glob('schedule*.xlsx'):
@@ -88,8 +93,10 @@ def download_file(url, filename='schedule.xlsx', retries=3):
             chrome_options.add_argument("--headless=new")
             chrome_options.add_argument("--no-sandbox")
             chrome_options.add_argument("--disable-dev-shm-usage")
-            chrome_options.add_argument("--single-process")
             chrome_options.add_argument("--disable-gpu")
+            chrome_options.add_argument("--disable-extensions")
+            chrome_options.add_argument("--disable-plugins")
+            chrome_options.add_argument("--single-process")
             chrome_options.binary_location = "/usr/bin/google-chrome"
             
             download_dir = os.getcwd()
@@ -109,14 +116,15 @@ def download_file(url, filename='schedule.xlsx', retries=3):
             
             list_of_files = glob.glob(os.path.join(download_dir, '*.xlsx'))
             if not list_of_files:
+                logging.error("Файл не найден после скачивания.")
                 return False
                 
             latest_file = max(list_of_files, key=os.path.getctime)
             os.rename(latest_file, filename)
-            print("Файл успешно скачан.")
+            logging.info("Файл успешно скачан.")
             return True
         except Exception as e:
-            print(f"Ошибка скачивания: {e}")
+            logging.error(f"Ошибка скачивания: {e}")
             if attempt < retries - 1:
                 time.sleep(5)
     return False
@@ -130,14 +138,13 @@ def get_schedule_text():
     if not download_file(url):
         return "⚠️ Не удалось скачать файл."
 
-    # Пытаемся вытащить дату из названия файла (например, 14.12-%D0%9F%D0%9D.xlsx)
     date_str = "Дата не определена"
     try:
-        decoded_filename = urllib.parse.unquote(filename) # %D0%9F -> П
-        name_part = decoded_filename.replace(".xlsx", "") # 14.12-ПН
-        date_str = name_part.replace("-", " (") + ")"     # 14.12 (ПН)
+        decoded_filename = urllib.parse.unquote(filename) 
+        name_part = decoded_filename.replace(".xlsx", "") 
+        date_str = name_part.replace("-", " (") + ")"     
     except Exception as e:
-        print(f"Не удалось расшифровать дату: {e}")
+        logging.error(f"Не удалось расшифровать дату: {e}")
 
     try:
         df = pd.read_excel('schedule.xlsx', header=None)
@@ -180,6 +187,7 @@ def get_schedule_text():
             return f"📅 **Расписание для {GROUP_NAME}**\nНа {date_str} пар нет."
         return text
     except Exception as e:
+        logging.error(f"Ошибка при чтении файла: {e}")
         return f"⚠️ Ошибка при чтении файла: {e}"
 
 # ================= ЛОГИКА БОТА =================
@@ -192,7 +200,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     if ".расписание" in text:
         chat_id = update.effective_chat.id
-        print(f"Получен запрос расписания от {chat_id}")
+        logging.info(f"Получен запрос расписания от {chat_id}")
         
         status_message = await context.bot.send_message(
             chat_id=chat_id, 
@@ -206,10 +214,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             await context.bot.delete_message(chat_id=chat_id, message_id=status_message.message_id)
         except Exception as e:
-            print(f"Не удалось удалить сообщение: {e}")
+            logging.error(f"Не удалось удалить сообщение: {e}")
 
 def main():
-    print("Бот запущен и слушает команды в любых чатах...")
+    logging.info("Бот запущен и слушает команды в любых чатах...")
     app = Application.builder().token(BOT_TOKEN).build()
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     app.run_polling()
