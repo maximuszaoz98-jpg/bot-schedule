@@ -21,7 +21,7 @@ GROUP_NAME = 'АВТ-112'
 PAGE_URL = 'https://phystech.pro/студент/расписание/' 
 # ============================================
 
-# Настройка логирования в файл (на случай, если консоль не показывает вывод)
+# Настройка логирования в файл
 logging.basicConfig(filename='bot.log', level=logging.INFO, format='%(asctime)s - %(message)s')
 
 def get_download_link():
@@ -31,12 +31,12 @@ def get_download_link():
     chrome_options = Options()
     chrome_options.add_argument("--headless=new")
     chrome_options.add_argument("--no-sandbox")
-    chrome_options.add_argument("--disable-dev-shm-usage") # Важно для Docker
+    chrome_options.add_argument("--disable-dev-shm-usage")
     chrome_options.add_argument("--disable-gpu")
     chrome_options.add_argument("--disable-extensions")
     chrome_options.add_argument("--disable-plugins")
-    chrome_options.add_argument("--blink-settings=imagesEnabled=false") # Не грузить картинки
-    chrome_options.add_argument("--single-process") # Снижает потребление памяти
+    chrome_options.add_argument("--blink-settings=imagesEnabled=false")
+    chrome_options.add_argument("--single-process")
     
     chrome_options.binary_location = "/usr/bin/google-chrome" 
     
@@ -46,13 +46,11 @@ def get_download_link():
         
         logging.info(f"Открываем страницу: {PAGE_URL}")
         driver.get(PAGE_URL)
-        time.sleep(10) # Ждем загрузки
+        time.sleep(10)
         
-        # --- ОТЛАДКА: Выводим HTML страницы в лог ---
         logging.info("=== НАЧАЛО HTML СТРАНИЦЫ ===")
         logging.info(driver.page_source[:2000]) 
         logging.info("=== КОНЕЦ HTML СТРАНИЦЫ ===")
-        # ---------------------------------------------
 
         links = driver.find_elements(By.TAG_NAME, "a")
         logging.info(f"Найдено ссылок на странице: {len(links)}")
@@ -89,19 +87,15 @@ def download_file(url, filename='schedule.xlsx', retries=3):
             for old_file in glob.glob('schedule*.xlsx'):
                 os.remove(old_file)
 
-                chrome_options = Options()
-    chrome_options.add_argument("--headless=new")
-    chrome_options.add_argument("--no-sandbox")
-    # Эти два параметра критически важны для Docker:
-    chrome_options.add_argument("--disable-dev-shm-usage") # Использовать диск вместо /dev/shm (маленький размер в Docker)
-    chrome_options.add_argument("--disable-gpu")
-    # Отключаем лишние функции, чтобы снизить потребление памяти:
-    chrome_options.add_argument("--disable-extensions")
-    chrome_options.add_argument("--disable-plugins")
-    chrome_options.add_argument("--blink-settings=imagesEnabled=false") # Не грузить картинки (сайту они не нужны)
-    chrome_options.add_argument("--single-process") # Запуск в одном процессе (меньше памяти)
-    
-    chrome_options.binary_location = "/usr/bin/google-chrome" 
+            chrome_options = Options()
+            chrome_options.add_argument("--headless=new")
+            chrome_options.add_argument("--no-sandbox")
+            chrome_options.add_argument("--disable-dev-shm-usage")
+            chrome_options.add_argument("--disable-gpu")
+            chrome_options.add_argument("--disable-extensions")
+            chrome_options.add_argument("--disable-plugins")
+            chrome_options.add_argument("--single-process")
+            chrome_options.binary_location = "/usr/bin/google-chrome"
             
             download_dir = os.getcwd()
             prefs = {
