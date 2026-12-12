@@ -96,7 +96,9 @@ def download_file(url, filename='schedule.xlsx', retries=3):
             chrome_options.add_argument("--disable-plugins")
             chrome_options.add_argument("--single-process")
             chrome_options.binary_location = "/usr/bin/google-chrome"
-            
+            chrome_options.add_argument("--js-flags=--max-old-space-size=256") # Ограничиваем память JS
+            chrome_options.add_argument("--user-data-dir=/tmp/chrome-temp")   # Указываем временную папку
+    
             download_dir = os.getcwd()
             prefs = {
                 "download.default_directory": download_dir,
