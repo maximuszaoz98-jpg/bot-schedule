@@ -6,14 +6,13 @@ import glob
 import asyncio
 import urllib.parse
 import logging
+import subprocess
+import sys
 
 from telegram import Update
 from telegram.ext import Application, MessageHandler, filters, ContextTypes
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.chrome.service import Service
-from selenium.webdriver.common.by import By
-from webdriver_manager.chrome import ChromeDriverManager
+# Заменяем Selenium на Playwright
+from playwright.sync_api import sync_playwright
 
 # ================= НАСТРОЙКИ =================
 BOT_TOKEN = '9112832637:AAGQtZL7TC9YXJwv4bbCqG2-GeAp3s_T2F0' 
@@ -21,60 +20,62 @@ GROUP_NAME = 'АВТ-112'
 PAGE_URL = 'https://phystech.pro/студент/расписание/' 
 # ============================================
 
-# Настройка логирования в файл
 logging.basicConfig(filename='bot.log', level=logging.INFO, format='%(asctime)s - %(message)s')
 
 def get_download_link():
-    """Открывает сайт и находит актуальную ссылку на Excel-файл + имя файла."""
-    logging.info(f"Ищем ссылку на сайте...")
+    """Запускает Lightpanda и ищет ссылку через Playwright."""
+    logging.info(f"Запускаем Lightpanda и ищем ссылку...")
     
-    chrome_options = Options()
-    chrome_options.add_argument("--headless=new")
-    chrome_options.add_argument("--no-sandbox")
-    chrome_options.add_argument("--disable-dev-shm-usage")
-    chrome_options.add_argument("--disable-gpu")
-    chrome_options.add_argument("--disable-extensions")
-    chrome_options.add_argument("--disable-plugins")
-    chrome_options.add_argument("--blink-settings=imagesEnabled=false")
-    chrome_options.add_argument("--single-process")
-    
-    chrome_options.binary_location = "/usr/bin/google-chrome" 
+    # Запускаем сервер Lightpanda в фоне
+    # В официальном Docker-образе бинарник лежит по пути /bin/lightpanda
+    lightpanda_process = subprocess.Popen(
+        ["/bin/lightpanda", "serve", "--host", "127.0.0.1", "--port", "9222"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL
+    )
+    time.sleep(2) # Даем серверу время запуститься
     
     try:
-        service = Service(ChromeDriverManager().install())
-        driver = webdriver.Chrome(service=service, options=chrome_options)
-        
-        logging.info(f"Открываем страницу: {PAGE_URL}")
-        driver.get(PAGE_URL)
-        time.sleep(10)
-        
-        logging.info("=== НАЧАЛО HTML СТРАНИЦЫ ===")
-        logging.info(driver.page_source[:2000]) 
-        logging.info("=== КОНЕЦ HTML СТРАНИЦЫ ===")
-
-        links = driver.find_elements(By.TAG_NAME, "a")
-        logging.info(f"Найдено ссылок на странице: {len(links)}")
-        
-        for link in links:
-            href = link.get_attribute("href")
-            if href and ".xlsx" in href:
-                logging.info(f"УСПЕХ: Найдена ссылка: {href}")
-                filename = href.split('/')[-1] 
-                return href, filename
-        
-        logging.info("Ссылка на .xlsx не найдена среди тегов <a>.")
-        return None, None
+        with sync_playwright() as p:
+            # Подключаемся к Lightpanda через CDP
+            browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
+            context = browser.contexts[0] if browser.contexts else browser.new_context()
+            page = context.new_page()
+            
+            logging.info(f"Открываем страницу: {PAGE_URL}")
+            # Ждем, пока страница загрузится (networkidle - ждем окончания сетевых запросов)
+            page.goto(PAGE_URL, wait_until="networkidle", timeout=30000)
+            time.sleep(2) # Небольшая пауза на всякий случай
+            
+            # Ищем все ссылки
+            links = page.query_selector_all('a')
+            logging.info(f"Найдено ссылок на странице: {len(links)}")
+            
+            for link in links:
+                href = link.get_attribute('href')
+                if href and ".xlsx" in href:
+                    logging.info(f"УСПЕХ: Найдена ссылка: {href}")
+                    filename = href.split('/')[-1] 
+                    browser.close()
+                    return href, filename
+            
+            logging.info("Ссылка на .xlsx не найдена.")
+            browser.close()
+            return None, None
+            
     except Exception as e:
         logging.error(f"КРИТИЧЕСКАЯ ОШИБКА при поиске ссылки: {e}")
         return None, None
     finally:
-        try:
-            driver.quit()
-        except:
-            pass
+        # Останавливаем Lightpanda
+        lightpanda_process.terminate()
+        lightpanda_process.wait()
 
 def download_file(url, filename='schedule.xlsx', retries=3):
-    """Скачивает файл по найденной ссылке."""
+    """Скачивает файл. Так как Lightpanda не умеет качать файлы как Chrome, 
+       мы используем обычный requests. Ссылка уже известна."""
+    import requests
+    
     if not url:
         logging.error("Ошибка: ссылка пустая (None).")
         return False
@@ -84,43 +85,15 @@ def download_file(url, filename='schedule.xlsx', retries=3):
             logging.info(f"Скачиваем файл ({attempt + 1}/{retries})...")
             if os.path.exists(filename):
                 os.remove(filename)
-            for old_file in glob.glob('schedule*.xlsx'):
-                os.remove(old_file)
-
-            chrome_options = Options()
-            chrome_options.add_argument("--headless=new")
-            chrome_options.add_argument("--no-sandbox")
-            chrome_options.add_argument("--disable-dev-shm-usage")
-            chrome_options.add_argument("--disable-gpu")
-            chrome_options.add_argument("--disable-extensions")
-            chrome_options.add_argument("--disable-plugins")
-            chrome_options.add_argument("--single-process")
-            chrome_options.binary_location = "/usr/bin/google-chrome"
-            chrome_options.add_argument("--js-flags=--max-old-space-size=256") # Ограничиваем память JS
-            chrome_options.add_argument("--user-data-dir=/tmp/chrome-temp")   # Указываем временную папку
-    
-            download_dir = os.getcwd()
-            prefs = {
-                "download.default_directory": download_dir,
-                "download.prompt_for_download": False,
-                "download.directory_upgrade": True,
-                "safebrowsing.enabled": True
-            }
-            chrome_options.add_experimental_option("prefs", prefs)
             
-            service = Service(ChromeDriverManager().install())
-            driver = webdriver.Chrome(service=service, options=chrome_options)
-            driver.get(url)
-            time.sleep(5)
-            driver.quit()
+            # Добавляем заголовки, чтобы сайт не блокировал
+            headers = {'User-Agent': 'Mozilla/5.0'}
+            response = requests.get(url, headers=headers, timeout=30)
+            response.raise_for_status()
             
-            list_of_files = glob.glob(os.path.join(download_dir, '*.xlsx'))
-            if not list_of_files:
-                logging.error("Файл не найден после скачивания.")
-                return False
-                
-            latest_file = max(list_of_files, key=os.path.getctime)
-            os.rename(latest_file, filename)
+            with open(filename, 'wb') as f:
+                f.write(response.content)
+            
             logging.info("Файл успешно скачан.")
             return True
         except Exception as e:
