@@ -5,7 +5,8 @@ import os
 import glob
 import asyncio
 import urllib.parse
-
+import logging
+logging.basicConfig(filename='bot.log', level=logging.INFO, format='%(asctime)s - %(message)s')
 from telegram import Update
 from telegram.ext import Application, MessageHandler, filters, ContextTypes
 from selenium import webdriver
