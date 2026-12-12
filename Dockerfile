@@ -1,20 +1,23 @@
 FROM python:3.11-slim
 
-# Устанавливаем системные зависимости, включая gnupg для работы с ключами
+# Устанавливаем системные зависимости и библиотеки для Chrome
 RUN apt-get update && apt-get install -y \
     wget \
-    gnupg \
     unzip \
+    libnss3 \
+    libxss1 \
+    libasound2 \
+    libatk-bridge2.0-0 \
+    libgtk-3-0 \
+    libgbm1 \
+    libgconf-2-4 \
     && rm -rf /var/lib/apt/lists/*
 
-# Добавляем ключ Google Chrome современным способом (без apt-key)
-RUN wget -q -O - https://dl-ssl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome-keyring.gpg
-
-# Добавляем репозиторий Google Chrome, используя сохраненный ключ
-RUN echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome-keyring.gpg] http://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list
-
-# Обновляем списки пакетов и устанавливаем Chrome
-RUN apt-get update && apt-get install -y google-chrome-stable \
+# Скачиваем и устанавливаем Google Chrome напрямую (без apt-репозитория)
+RUN wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+    && apt-get update \
+    && apt-get install -y ./google-chrome-stable_current_amd64.deb \
+    && rm google-chrome-stable_current_amd64.deb \
     && rm -rf /var/lib/apt/lists/*
 
 # Создаем рабочую папку
