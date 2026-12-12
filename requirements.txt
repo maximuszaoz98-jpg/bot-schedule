@@ -1,5 +1,4 @@
 python-telegram-bot
 pandas
 openpyxl
-selenium
-webdriver-manager
+playwright
