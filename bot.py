@@ -299,6 +299,7 @@ async def handle_start_choice(update: Update, context: ContextTypes.DEFAULT_TYPE
     elif query.data == "keep_settings":
         await query.edit_message_text("Хорошо, оставляем текущие настройки.")
         return ConversationHandler.END
+        
 async def welcome_on_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Срабатывает при добавлении бота в группу."""
     # Проверяем, что это именно наш бот добавился
