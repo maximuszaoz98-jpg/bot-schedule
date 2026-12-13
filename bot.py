@@ -302,22 +302,33 @@ async def handle_start_choice(update: Update, context: ContextTypes.DEFAULT_TYPE
         
 async def welcome_on_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Срабатывает при добавлении бота в группу."""
-    # Проверяем, что это именно наш бот добавился
-    if update.my_chat_member and update.my_chat_member.new_chat_member.user.id == context.bot.id:
-        status = update.my_chat_member.new_chat_member.status
-        
-        # Если статус стал "member" (добавили в группу)
-        if status == ChatMember.MEMBER:
-            chat_id = str(update.effective_chat.id)
-            logging.info(f"Бот добавлен в новую группу: {chat_id}")
-            
-            # Если для этой группы еще нет настроек, запускаем диалог
-            if chat_id not in group_settings:
-                await send_building_selection(chat_id, context)
-                # Примечание: ConversationHandler не запустится автоматически из этого события,
-                # поэтому мы отправим сообщение, а дальнейшие действия пользователь продолжит через кнопки.
-                # Это нормально, так как кнопки имеют callback_data, которые обработает ConversationHandler.
+    # Проверяем, что это событие касается именно нашего бота
+    if not update.my_chat_member or update.my_chat_member.new_chat_member.user.id != context.bot.id:
+        return
 
+    # Используем difference(), чтобы понять, изменился ли статус членства
+    # (это надежнее, чем прямое сравнение status == MEMBER)
+    status_change = update.my_chat_member.difference().get("status")
+    old_is_member, new_is_member = update.my_chat_member.difference().get("is_member", (None, None))
+
+    # Если статус не менялся или бот не стал участником — выходим
+    if status_change is None or not new_is_member:
+        return
+
+    # Бот был добавлен в группу (не был участником -> стал участником)
+    chat_id = str(update.effective_chat.id)
+    chat_type = update.effective_chat.type
+    
+    # Реагируем только на группы и супергруппы (не на личные чаты)
+    if chat_type not in ["group", "supergroup"]:
+        return
+
+    logging.info(f"Бот добавлен в новую группу: {chat_id}")
+    
+    # Если для этой группы еще нет настроек, запускаем диалог
+    if chat_id not in group_settings:
+        await send_building_selection(chat_id, context)
+        
 async def building_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обрабатываем выбор корпуса и показываем только его группы."""
     query = update.callback_query
