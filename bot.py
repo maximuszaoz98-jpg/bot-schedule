@@ -1,144 +1,184 @@
 import pandas as pd
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, time as dt_time
 import os
 import glob
 import asyncio
 import urllib.parse
 import logging
 import subprocess
-import sys
-
-from telegram import Update
-from telegram.ext import Application, MessageHandler, filters, ContextTypes
-# Заменяем Selenium на Playwright
+import json
+import requests
+import pytz
 from playwright.sync_api import sync_playwright
 
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    Application, MessageHandler, filters, ContextTypes,
+    ConversationHandler, CallbackQueryHandler, CommandHandler
+)
+
 # ================= НАСТРОЙКИ =================
-BOT_TOKEN = '9112832637:AAGQtZL7TC9YXJwv4bbCqG2-GeAp3s_T2F0' 
-GROUP_NAME = 'АВТ-112'    
-PAGE_URL = 'https://phystech.pro/студент/расписание/' 
-# ============================================
+BOT_TOKEN = '9112832637:AAGQtZL7TC9YXJwv4bbCqG2-GeAp3s_T2F0'
+PAGE_URL = 'https://phystech.pro/студент/расписание/'
+SETTINGS_FILE = 'group_settings.json'
+CACHE_FILE = 'cache.json'
+
+# Состояния для ConversationHandler
+CHOOSING_BUILDING, CHOOSING_GROUP = range(2)
+
+# Корпуса и группы (ВНИМАНИЕ: список групп нужно дополнить реальными!)
+BUILDINGS = {
+    "sobin": "пл. Собина, 1",
+    "shkolnaya": "ул. Школьная, 4"
+}
+
+GROUPS_LIST = [
+    "АВТ-112", "АВТ-113", "АВТ-114", # Пример, добавьте нужные
+    "ИС-111", "ИС-112",
+    # ...
+]
 
 logging.basicConfig(filename='bot.log', level=logging.INFO, format='%(asctime)s - %(message)s')
 
-def get_download_link():
-    """Запускает Lightpanda и ищет ссылку через Playwright."""
-    logging.info(f"Запускаем Lightpanda и ищем ссылку...")
-    
-    # Запускаем сервер Lightpanda в фоне
-    # В официальном Docker-образе бинарник лежит по пути /bin/lightpanda
-    lightpanda_process = subprocess.Popen(
-        ["/bin/lightpanda", "serve", "--host", "127.0.0.1", "--port", "9222"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL
-    )
-    time.sleep(2) # Даем серверу время запуститься
-    
+# ================= ЗАПУСК LIGHTPANDA =================
+lightpanda_process = subprocess.Popen(
+    ["/bin/lightpanda", "serve", "--host", "127.0.0.1", "--port", "9222"],
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL
+)
+time.sleep(2)
+
+# ================= ХРАНИЛИЩА =================
+def load_json(filename, default):
+    if os.path.exists(filename):
+        with open(filename, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    return default
+
+def save_json(filename, data):
+    with open(filename, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+group_settings = load_json(SETTINGS_FILE, {})
+cache = load_json(CACHE_FILE, {})
+
+# ================= ФУНКЦИИ ПАРСИНГА =================
+
+def get_download_link(building_key):
+    """Ищет ссылку на файл для конкретного корпуса через Lightpanda."""
+    logging.info(f"Ищем ссылку для корпуса: {building_key}")
     try:
         with sync_playwright() as p:
-            # Подключаемся к Lightpanda через CDP
             browser = p.chromium.connect_over_cdp("http://127.0.0.1:9222")
             context = browser.contexts[0] if browser.contexts else browser.new_context()
             page = context.new_page()
             
-            logging.info(f"Открываем страницу: {PAGE_URL}")
-            # Ждем, пока страница загрузится (networkidle - ждем окончания сетевых запросов)
             page.goto(PAGE_URL, wait_until="networkidle", timeout=30000)
-            time.sleep(2) # Небольшая пауза на всякий случай
+            time.sleep(2)
             
-            # Ищем все ссылки
             links = page.query_selector_all('a')
-            logging.info(f"Найдено ссылок на странице: {len(links)}")
-            
+            xlsx_links = []
             for link in links:
                 href = link.get_attribute('href')
                 if href and ".xlsx" in href:
-                    logging.info(f"УСПЕХ: Найдена ссылка: {href}")
-                    filename = href.split('/')[-1] 
-                    browser.close()
-                    return href, filename
+                    xlsx_links.append(href)
             
-            logging.info("Ссылка на .xlsx не найдена.")
-            browser.close()
-            return None, None
-            
-    except Exception as e:
-        logging.error(f"КРИТИЧЕСКАЯ ОШИБКА при поиске ссылки: {e}")
-        return None, None
-    finally:
-        # Останавливаем Lightpanda
-        lightpanda_process.terminate()
-        lightpanda_process.wait()
+            if not xlsx_links:
+                logging.warning("Не найдено ни одной ссылки .xlsx")
+                return None, None
 
-def download_file(url, filename='schedule.xlsx', retries=3):
-    """Скачивает файл. Так как Lightpanda не умеет качать файлы как Chrome, 
-       мы используем обычный requests. Ссылка уже известна."""
-    import requests
-    
-    if not url:
-        logging.error("Ошибка: ссылка пустая (None).")
+            # ВНИМАНИЕ: Эта логика зависит от порядка ссылок на сайте!
+            # Сейчас: первая - Собина, вторая - Школьная.
+            if building_key == "sobin" and len(xlsx_links) >= 1:
+                url = xlsx_links[0]
+            elif building_key == "shkolnaya" and len(xlsx_links) >= 2:
+                url = xlsx_links[1]
+            else:
+                url = xlsx_links[0] # fallback
+                
+            filename = url.split('/')[-1]
+            logging.info(f"Для {building_key} найдена ссылка: {url}")
+            browser.close()
+            return url, filename
+    except Exception as e:
+        logging.error(f"Ошибка парсинга: {e}")
+        return None, None
+
+def is_file_updated(url, filename):
+    """Проверяет, обновился ли файл, используя HEAD-запрос и кеш."""
+    try:
+        response = requests.head(url, timeout=15, allow_redirects=True)
+        response.raise_for_status()
+        
+        etag = response.headers.get('ETag')
+        last_modified = response.headers.get('Last-Modified')
+        
+        if not etag and not last_modified:
+            return True
+            
+        saved_etag = cache.get(filename)
+        
+        if saved_etag != etag:
+            cache[filename] = etag
+            save_json(CACHE_FILE, cache)
+            return True
+        else:
+            return False
+    except Exception as e:
+        logging.error(f"Ошибка проверки HEAD: {e}")
+        return True
+
+def download_file(url, filename='schedule.xlsx'):
+    """Скачивает файл через requests."""
+    try:
+        headers = {'User-Agent': 'Mozilla/5.0'}
+        response = requests.get(url, headers=headers, timeout=30)
+        response.raise_for_status()
+        with open(filename, 'wb') as f:
+            f.write(response.content)
+        logging.info("Файл успешно скачан.")
+        return True
+    except Exception as e:
+        logging.error(f"Ошибка скачивания: {e}")
         return False
 
-    for attempt in range(retries):
-        try:
-            logging.info(f"Скачиваем файл ({attempt + 1}/{retries})...")
-            if os.path.exists(filename):
-                os.remove(filename)
-            
-            # Добавляем заголовки, чтобы сайт не блокировал
-            headers = {'User-Agent': 'Mozilla/5.0'}
-            response = requests.get(url, headers=headers, timeout=30)
-            response.raise_for_status()
-            
-            with open(filename, 'wb') as f:
-                f.write(response.content)
-            
-            logging.info("Файл успешно скачан.")
-            return True
-        except Exception as e:
-            logging.error(f"Ошибка скачивания: {e}")
-            if attempt < retries - 1:
-                time.sleep(5)
-    return False
-
-def get_schedule_text():
-    """Парсит файл и возвращает текст расписания."""
-    url, filename = get_download_link()
-    
+def get_schedule_text(building_key, group_name):
+    """Парсит файл и возвращает текст расписания для конкретной группы."""
+    url, filename = get_download_link(building_key)
     if not url:
-        return "⚠️ Не удалось найти ссылку на файл на сайте."
+        return "⚠️ Не удалось найти ссылку на файл."
+
     if not download_file(url):
         return "⚠️ Не удалось скачать файл."
 
     date_str = "Дата не определена"
     try:
-        decoded_filename = urllib.parse.unquote(filename) 
-        name_part = decoded_filename.replace(".xlsx", "") 
-        date_str = name_part.replace("-", " (") + ")"     
-    except Exception as e:
-        logging.error(f"Не удалось расшифровать дату: {e}")
+        decoded_filename = urllib.parse.unquote(filename)
+        name_part = decoded_filename.replace(".xlsx", "")
+        date_str = name_part.replace("-", " (") + ")"
+    except:
+        pass
 
     try:
         df = pd.read_excel('schedule.xlsx', header=None)
         col_index = None
         for row in range(min(5, len(df))):
             for col in range(len(df.columns)):
-                if GROUP_NAME in str(df.iloc[row, col]):
+                if group_name in str(df.iloc[row, col]):
                     col_index = col
                     break
             if col_index is not None:
                 break
         
         if col_index is None:
-            return f"❌ В файле не найдена колонка с группой {GROUP_NAME}."
+            return f"❌ В файле не найдена колонка с группой {group_name}."
 
-        text = f"📅 **Расписание для {GROUP_NAME}**\n"
-        text += f"🏫 ул. Школьная, 4\n"
-        text += f"📆 **На {date_str}**\n\n" 
+        text = f"📅 **Расписание для {group_name}**\n"
+        text += f"🏫 {BUILDINGS[building_key]}\n"
+        text += f"📆 **На {date_str}**\n\n"
         
         has_lessons = False
-        
         for i in range(len(df)):
             time_val = None
             for col_time in [1, 2]:
@@ -157,42 +197,210 @@ def get_schedule_text():
                 text += f"🕒 **{time_val.strip()}**\n📖 {str(lesson_val).strip()}\n\n"
 
         if not has_lessons:
-            return f"📅 **Расписание для {GROUP_NAME}**\nНа {date_str} пар нет."
+            return f"📅 **Расписание для {group_name}**\nНа {date_str} пар нет."
         return text
     except Exception as e:
-        logging.error(f"Ошибка при чтении файла: {e}")
+        logging.error(f"Ошибка чтения Excel: {e}")
         return f"⚠️ Ошибка при чтении файла: {e}"
 
 # ================= ЛОГИКА БОТА =================
 
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """При добавлении в группу или по команде /start предлагаем выбрать корпус."""
+    chat_id = str(update.effective_chat.id)
+    
+    if chat_id in group_settings:
+        await update.message.reply_text(f"Бот уже настроен для группы {group_settings[chat_id]['group']}.")
+        return ConversationHandler.END
+
+    keyboard = [
+        [InlineKeyboardButton("пл. Собина, 1", callback_data="sobin")],
+        [InlineKeyboardButton("ул. Школьная, 4", callback_data="shkolnaya")]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await update.message.reply_text(
+        "Привет! Давай настроим расписание. Выбери корпус:",
+        reply_markup=reply_markup
+    )
+    return CHOOSING_BUILDING
+
+async def building_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Обрабатываем выбор корпуса."""
+    query = update.callback_query
+    await query.answer()
+    
+    building_key = query.data
+    context.user_data['building'] = building_key
+    
+    keyboard = []
+    for g in GROUPS_LIST:
+        keyboard.append([InlineKeyboardButton(g, callback_data=g)])
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(
+        f"Ты выбрал: {BUILDINGS[building_key]}.\nТеперь выбери свою группу:",
+        reply_markup=reply_markup
+    )
+    return CHOOSING_GROUP
+
+async def group_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Сохраняем выбор группы."""
+    query = update.callback_query
+    await query.answer()
+    
+    group_name = query.data
+    building_key = context.user_data['building']
+    chat_id = str(update.effective_chat.id)
+    
+    group_settings[chat_id] = {
+        'building': building_key,
+        'group': group_name
+    }
+    save_json(SETTINGS_FILE, group_settings)
+    
+    await query.edit_message_text(
+        f"✅ Настройки сохранены!\nКорпус: {BUILDINGS[building_key]}\nГруппа: {group_name}\n\n"
+        "Теперь просто напиши `.расписание`, чтобы получить актуальное расписание."
+    )
+    return ConversationHandler.END
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Настройка отменена.")
+    return ConversationHandler.END
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Обрабатывает команду .расписание."""
     if not update.message or not update.message.text:
         return
 
     text = update.message.text.lower()
+    chat_id = str(update.effective_chat.id)
     
     if ".расписание" in text:
-        chat_id = update.effective_chat.id
-        logging.info(f"Получен запрос расписания от {chat_id}")
+        if chat_id not in group_settings:
+            await update.message.reply_text("Сначала настрой бота. Отправь команду /start.")
+            return
+
+        settings = group_settings[chat_id]
+        building = settings['building']
+        group = settings['group']
         
-        status_message = await context.bot.send_message(
-            chat_id=chat_id, 
-            text="⏳ Собираю расписание, подождите 10-15 секунд..."
-        )
+        status_msg = await update.message.reply_text("⏳ Собираю расписание...")
         
-        schedule_text = await asyncio.to_thread(get_schedule_text)
+        schedule_text = await asyncio.to_thread(get_schedule_text, building, group)
         
-        await context.bot.send_message(chat_id=chat_id, text=schedule_text, parse_mode='Markdown')
+        await update.message.reply_text(schedule_text, parse_mode='Markdown')
+        await status_msg.delete()
+
+def get_next_study_day():
+    """Возвращает дату следующего учебного дня (пропускает сб и вс)."""
+    msk_tz = pytz.timezone('Europe/Moscow')
+    now = datetime.now(msk_tz)
+    
+    # Если сегодня пятница (4), суббота (5) или воскресенье (6)
+    if now.weekday() == 4:
+        next_day = now + timedelta(days=3)
+    elif now.weekday() == 5:
+        next_day = now + timedelta(days=2)
+    elif now.weekday() == 6:
+        next_day = now + timedelta(days=1)
+    else:
+        next_day = now + timedelta(days=1)
         
-        try:
-            await context.bot.delete_message(chat_id=chat_id, message_id=status_message.message_id)
-        except Exception as e:
-            logging.error(f"Не удалось удалить сообщение: {e}")
+    return next_day.date()
+
+def is_next_study_day(filename):
+    """Проверяет, относится ли файл к следующему учебному дню."""
+    try:
+        decoded_filename = urllib.parse.unquote(filename)
+        date_part = decoded_filename.split('-')[0] # "15.12"
+        
+        msk_tz = pytz.timezone('Europe/Moscow')
+        current_year = datetime.now(msk_tz).year
+        file_date = datetime.strptime(f"{date_part}.{current_year}", "%d.%m.%Y").date()
+        
+        target_date = get_next_study_day()
+        
+        logging.info(f"Файл: {file_date}, Цель (следующий учебный день): {target_date}")
+        return file_date == target_date
+    except Exception as e:
+        logging.error(f"Ошибка при разборе даты из имени файла {filename}: {e}")
+        return False
+
+async def check_for_updates(context: ContextTypes.DEFAULT_TYPE):
+    """Фоновая проверка обновлений."""
+    msk_tz = pytz.timezone('Europe/Moscow')
+    now = datetime.now(msk_tz)
+    hour = now.hour
+    
+    if not (6 <= hour < 22):
+        return
+
+    logging.info("Запуск фоновой проверки обновлений...")
+    
+    unique_buildings = set(s['building'] for s in group_settings.values())
+    
+    for building in unique_buildings:
+        url, filename = get_download_link(building)
+        if not url:
+            continue
+            
+        if is_file_updated(url, filename):
+            logging.info(f"Файл для {building} ({filename}) обновился (или новый).")
+            
+            if is_next_study_day(filename):
+                logging.info(f"Файл {filename} предназначен на следующий учебный день.")
+                
+                if download_file(url):
+                    for chat_id, settings in group_settings.items():
+                        if settings['building'] == building:
+                            target_date_str = datetime.strptime(
+                                filename.split('-')[0] + f".{now.year}", "%d.%m.%Y"
+                            ).strftime("%d.%m")
+                            
+                            if settings.get('last_notified_date') == target_date_str:
+                                logging.info(f"Группа {chat_id} уже получила уведомление за {target_date_str}. Пропускаем.")
+                                continue
+                            
+                            try:
+                                text = get_schedule_text(building, settings['group'])
+                                await context.bot.send_message(
+                                    chat_id=chat_id, 
+                                    text=text, 
+                                    parse_mode='Markdown'
+                                )
+                                
+                                group_settings[chat_id]['last_notified_date'] = target_date_str
+                                save_json(SETTINGS_FILE, group_settings)
+                                logging.info(f"Уведомление для {chat_id} за {target_date_str} отправлено.")
+                            except Exception as e:
+                                logging.error(f"Ошибка отправки в {chat_id}: {e}")
+            else:
+                logging.info(f"Файл {filename} не на следующий учебный день. Уведомление не отправляем.")
+
+# ================= ЗАПУСК =================
 
 def main():
-    logging.info("Бот запущен и слушает команды в любых чатах...")
+    logging.info("Бот запущен...")
     app = Application.builder().token(BOT_TOKEN).build()
+
+    conv_handler = ConversationHandler(
+        entry_points=[CommandHandler("start", start)],
+        states={
+            CHOOSING_BUILDING: [CallbackQueryHandler(building_chosen)],
+            CHOOSING_GROUP: [CallbackQueryHandler(group_chosen)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)]
+    )
+    app.add_handler(conv_handler)
+
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+
+    job_queue = app.job_queue
+    # Запускаем проверку каждые 15 минут. Внутри функции есть фильтр по времени.
+    job_queue.run_repeating(check_for_updates, interval=15*60, first=10)
+
     app.run_polling()
 
 if __name__ == '__main__':
