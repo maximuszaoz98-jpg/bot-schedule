@@ -302,32 +302,41 @@ async def handle_start_choice(update: Update, context: ContextTypes.DEFAULT_TYPE
         
 async def welcome_on_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Срабатывает при добавлении бота в группу."""
-    # Проверяем, что это событие касается именно нашего бота
-    if not update.my_chat_member or update.my_chat_member.new_chat_member.user.id != context.bot.id:
+    if not update.my_chat_member:
         return
 
-    # Используем difference(), чтобы понять, изменился ли статус членства
-    # (это надежнее, чем прямое сравнение status == MEMBER)
-    status_change = update.my_chat_member.difference().get("status")
-    old_is_member, new_is_member = update.my_chat_member.difference().get("is_member", (None, None))
+    # Используем логику из официального примера для надежного определения смены статуса
+    chat_member_update = update.my_chat_member
+    status_change = chat_member_update.difference().get("status")
+    old_is_member, new_is_member = chat_member_update.difference().get("is_member", (None, None))
 
-    # Если статус не менялся или бот не стал участником — выходим
-    if status_change is None or not new_is_member:
+    if status_change is None:
         return
 
-    # Бот был добавлен в группу (не был участником -> стал участником)
-    chat_id = str(update.effective_chat.id)
-    chat_type = update.effective_chat.type
+    old_status, new_status = status_change
     
-    # Реагируем только на группы и супергруппы (не на личные чаты)
-    if chat_type not in ["group", "supergroup"]:
-        return
-
-    logging.info(f"Бот добавлен в новую группу: {chat_id}")
+    # Проверяем, был ли бот участником раньше и стал ли им сейчас
+    was_member = old_status in [
+        ChatMember.MEMBER, ChatMember.OWNER, ChatMember.ADMINISTRATOR
+    ] or (old_status == ChatMember.RESTRICTED and old_is_member is True)
     
-    # Если для этой группы еще нет настроек, запускаем диалог
-    if chat_id not in group_settings:
-        await send_building_selection(chat_id, context)
+    is_member = new_status in [
+        ChatMember.MEMBER, ChatMember.OWNER, ChatMember.ADMINISTRATOR
+    ] or (new_status == ChatMember.RESTRICTED and new_is_member is True)
+
+    # Если бот не был участником и стал им — это добавление в группу
+    if not was_member and is_member:
+        chat_id = str(update.effective_chat.id)
+        chat_type = update.effective_chat.type
+        
+        # Реагируем только на группы и супергруппы
+        if chat_type not in ["group", "supergroup"]:
+            return
+
+        logging.info(f"Бот добавлен в новую группу: {chat_id}")
+        
+        if chat_id not in group_settings:
+            await send_building_selection(chat_id, context)
         
 async def building_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обрабатываем выбор корпуса и показываем только его группы."""
@@ -559,7 +568,7 @@ def main():
     job_queue = app.job_queue
     job_queue.run_repeating(check_for_updates, interval=15*60, first=10)
 
-    app.run_polling()
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == '__main__':
     main()
