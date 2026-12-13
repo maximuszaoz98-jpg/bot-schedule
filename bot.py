@@ -276,7 +276,6 @@ async def handle_start_choice(update: Update, context: ContextTypes.DEFAULT_TYPE
     await query.answer()
     
     if query.data == "change_settings":
-        # Пользователь хочет изменить настройки. Очищаем старые и начинаем заново
         chat_id = str(update.effective_chat.id)
         if chat_id in group_settings:
             del group_settings[chat_id]
@@ -284,7 +283,6 @@ async def handle_start_choice(update: Update, context: ContextTypes.DEFAULT_TYPE
         
         await query.edit_message_text("Хорошо, давай настроим заново. Выбери корпус:")
         
-        # Отправляем клавиатуру выбора корпуса
         keyboard = [
             [InlineKeyboardButton("пл. Собина, 1", callback_data="sobin")],
             [InlineKeyboardButton("ул. Школьная, 4", callback_data="shkolnaya")]
@@ -296,7 +294,7 @@ async def handle_start_choice(update: Update, context: ContextTypes.DEFAULT_TYPE
             text="Выбери корпус:",
             reply_markup=reply_markup
         )
-        return CHOOSING_BUILDING # Переходим в состояние выбора корпуса
+        return CHOOSING_BUILDING
         
     elif query.data == "keep_settings":
         await query.edit_message_text("Хорошо, оставляем текущие настройки.")
