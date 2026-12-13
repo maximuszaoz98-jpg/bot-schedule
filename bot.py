@@ -12,10 +12,10 @@ import requests
 import pytz
 from playwright.sync_api import sync_playwright
 
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ChatMember
 from telegram.ext import (
     Application, MessageHandler, filters, ContextTypes,
-    ConversationHandler, CallbackQueryHandler, CommandHandler
+    ConversationHandler, CallbackQueryHandler, CommandHandler, ChatMemberHandler
 )
 
 # ================= НАСТРОЙКИ =================
@@ -101,13 +101,12 @@ def get_download_link(building_key):
                 logging.warning("Не найдено ни одной ссылки .xlsx")
                 return None, None
 
-            # ВНИМАНИЕ: Эта логика зависит от порядка ссылок на сайте!
             if building_key == "sobin" and len(xlsx_links) >= 1:
                 url = xlsx_links[0]
             elif building_key == "shkolnaya" and len(xlsx_links) >= 2:
                 url = xlsx_links[1]
             else:
-                url = xlsx_links[0] # fallback
+                url = xlsx_links[0]
                 
             filename = url.split('/')[-1]
             logging.info(f"Для {building_key} найдена ссылка: {url}")
@@ -186,7 +185,6 @@ def get_schedule_text(building_key, group_name):
         if col_index is None:
             return f"❌ В файле не найдена колонка с группой {group_name}."
 
-        # Используем HTML-теги вместо Markdown
         text = f"📅 <b>Расписание для {group_name}</b>\n"
         text += f"🏫 {BUILDINGS[building_key]}\n"
         text += f"📆 <b>На {date_str}</b>\n\n"
@@ -207,7 +205,6 @@ def get_schedule_text(building_key, group_name):
             
             if time_val:
                 has_lessons = True
-                # Экранируем возможные символы HTML в тексте
                 safe_time = str(time_val).strip().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 safe_lesson = str(lesson_val).strip().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
                 
@@ -223,25 +220,48 @@ def get_schedule_text(building_key, group_name):
 
 # ================= ЛОГИКА БОТА =================
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """При добавлении в группу или по команде /start предлагаем выбрать корпус."""
-    chat_id = str(update.effective_chat.id)
-    
-    if chat_id in group_settings:
-        await update.message.reply_text(f"Бот уже настроен для группы {group_settings[chat_id]['group']}.")
-        return ConversationHandler.END
-
+async def send_building_selection(chat_id, context):
+    """Отправляет сообщение с выбором корпуса."""
     keyboard = [
         [InlineKeyboardButton("пл. Собина, 1", callback_data="sobin")],
         [InlineKeyboardButton("ул. Школьная, 4", callback_data="shkolnaya")]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
-    await update.message.reply_text(
-        "Привет! Давай настроим расписание. Выбери корпус:",
+    await context.bot.send_message(
+        chat_id=chat_id,
+        text="Привет! Давай настроим расписание. Выбери корпус:",
         reply_markup=reply_markup
     )
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Обработчик команды /start."""
+    chat_id = str(update.effective_chat.id)
+    
+    if chat_id in group_settings:
+        await update.message.reply_text(f"Бот уже настроен для группы {group_settings[chat_id]['group']}.")
+        return ConversationHandler.END
+
+    await send_building_selection(chat_id, context)
     return CHOOSING_BUILDING
+
+async def welcome_on_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Срабатывает при добавлении бота в группу."""
+    # Проверяем, что это именно наш бот добавился
+    if update.my_chat_member and update.my_chat_member.new_chat_member.user.id == context.bot.id:
+        status = update.my_chat_member.new_chat_member.status
+        
+        # Если статус стал "member" (добавили в группу)
+        if status == ChatMember.MEMBER:
+            chat_id = str(update.effective_chat.id)
+            logging.info(f"Бот добавлен в новую группу: {chat_id}")
+            
+            # Если для этой группы еще нет настроек, запускаем диалог
+            if chat_id not in group_settings:
+                await send_building_selection(chat_id, context)
+                # Примечание: ConversationHandler не запустится автоматически из этого события,
+                # поэтому мы отправим сообщение, а дальнейшие действия пользователь продолжит через кнопки.
+                # Это нормально, так как кнопки имеют callback_data, которые обработает ConversationHandler.
 
 async def building_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обрабатываем выбор корпуса и показываем только его группы."""
@@ -348,7 +368,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
         schedule_text = await asyncio.to_thread(get_schedule_text, building, group)
         
-        # Отправляем без цитаты, используем HTML
         await context.bot.send_message(
             chat_id=chat_id,
             text=schedule_text,
@@ -447,6 +466,9 @@ async def check_for_updates(context: ContextTypes.DEFAULT_TYPE):
 def main():
     logging.info("Бот запущен...")
     app = Application.builder().token(BOT_TOKEN).build()
+
+    # Добавляем обработчик добавления в группу
+    app.add_handler(ChatMemberHandler(welcome_on_add, ChatMemberHandler.MY_CHAT_MEMBER))
 
     conv_handler = ConversationHandler(
         entry_points=[CommandHandler("start", start)],
