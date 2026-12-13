@@ -546,6 +546,20 @@ def main():
     job_queue.run_repeating(check_for_updates, interval=15*60, first=10)
 
     app.run_polling()
-
+    conv_handler = ConversationHandler(
+        entry_points=[CommandHandler("start", start)],
+        states={
+            CHOOSING_BUILDING: [
+                CallbackQueryHandler(building_chosen),
+                CallbackQueryHandler(handle_start_choice, pattern="^(change_settings|keep_settings)$")
+            ],
+            CHOOSING_GROUP: [
+                CallbackQueryHandler(group_chosen),
+                CallbackQueryHandler(back_to_buildings, pattern="^back_to_buildings$")
+            ],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)],
+        per_message=False
+    )
 if __name__ == '__main__':
     main()
