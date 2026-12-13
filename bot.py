@@ -234,16 +234,31 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return CHOOSING_BUILDING
 
 async def building_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Обрабатываем выбор корпуса."""
+    """Обрабатываем выбор корпуса и показываем только его группы."""
     query = update.callback_query
     await query.answer()
     
     building_key = query.data
     context.user_data['building'] = building_key
     
+    # В зависимости от выбранного корпуса, берем нужный список групп
+    if building_key == "sobin":
+        groups_to_show = GROUPS_SOBIN
+    elif building_key == "shkolnaya":
+        groups_to_show = GROUPS_SHKOLNAYA
+    else:
+        groups_to_show = [] # На всякий случай
+        
+    # Создаем клавиатуру
     keyboard = []
-    for g in GROUPS_LIST:
+    for g in groups_to_show:
         keyboard.append([InlineKeyboardButton(g, callback_data=g)])
+    
+    # Если список пуст, покажем сообщение об ошибке (чтобы бот не завис)
+    if not keyboard:
+        await query.edit_message_text("Для этого корпуса пока не добавлены группы. Обратитесь к администратору.")
+        return ConversationHandler.END
+        
     reply_markup = InlineKeyboardMarkup(keyboard)
     
     await query.edit_message_text(
