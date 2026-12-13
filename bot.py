@@ -523,21 +523,20 @@ def main():
     logging.info("Бот запущен...")
     app = Application.builder().token(BOT_TOKEN).build()
 
-    # Добавляем обработчик добавления в группу
     app.add_handler(ChatMemberHandler(welcome_on_add, ChatMemberHandler.MY_CHAT_MEMBER))
 
     conv_handler = ConversationHandler(
         entry_points=[CommandHandler("start", start)],
         states={
             CHOOSING_BUILDING: [
-                # Сначала проверяем кнопки изменения настроек (change_settings, keep_settings)
                 CallbackQueryHandler(handle_start_choice, pattern="^(change_settings|keep_settings)$"),
-                # Затем выбор корпуса (sobin, shkolnaya)
                 CallbackQueryHandler(building_chosen, pattern="^(sobin|shkolnaya)$")
             ],
             CHOOSING_GROUP: [
-                CallbackQueryHandler(group_chosen),
-                CallbackQueryHandler(back_to_buildings, pattern="^back_to_buildings$")
+                # ВАЖНО: Сначала обрабатываем "Назад", чтобы group_chosen его не перехватил
+                CallbackQueryHandler(back_to_buildings, pattern="^back_to_buildings$"),
+                # Затем уже выбор группы (все остальные callback_data)
+                CallbackQueryHandler(group_chosen)
             ],
         },
         fallbacks=[CommandHandler("cancel", cancel)],
