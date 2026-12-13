@@ -1,6 +1,6 @@
 import pandas as pd
 import time
-from datetime import datetime, timedelta, time as dt_time
+from datetime import datetime, timedelta
 import os
 import glob
 import asyncio
@@ -27,7 +27,7 @@ CACHE_FILE = 'cache.json'
 # Состояния для ConversationHandler
 CHOOSING_BUILDING, CHOOSING_GROUP = range(2)
 
-# Корпуса и группы (ВНИМАНИЕ: список групп нужно дополнить реальными!)
+# Корпуса
 BUILDINGS = {
     "sobin": "пл. Собина, 1",
     "shkolnaya": "ул. Школьная, 4"
@@ -37,17 +37,22 @@ BUILDINGS = {
 GROUPS_SOBIN = [
     "ЭБС-111", "СИС-111", "ИИС-111", "РУП-111", "РУП-121", "РУП-131", 
     "АДТ-111", "АДТ-121", "МХР-111", "ИБА-111"
-    # добавьте сюда остальные группы для Собина, если есть
 ]
 
 # Группы для 2 корпуса (ул. Школьная, 4)
 GROUPS_SHKOLNAYA = [
     "АВТ-112", "АВТ-122", "АВТ-132", "ВБР-112", "ВБР-122", 
     "ДИЗ-112", "ОДЛ-112", "ОДЛ-122", "ОДЛ-132", "МСР-112"
-    # добавьте сюда остальные группы для Школьной, если есть
 ]
 
-logging.basicConfig(filename='bot.log', level=logging.INFO, format='%(asctime)s - %(message)s')
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s',
+    handlers=[
+        logging.FileHandler('bot.log', encoding='utf-8'),
+        logging.StreamHandler()
+    ]
+)
 
 # ================= ЗАПУСК LIGHTPANDA =================
 lightpanda_process = subprocess.Popen(
@@ -97,7 +102,6 @@ def get_download_link(building_key):
                 return None, None
 
             # ВНИМАНИЕ: Эта логика зависит от порядка ссылок на сайте!
-            # Сейчас: первая - Собина, вторая - Школьная.
             if building_key == "sobin" and len(xlsx_links) >= 1:
                 url = xlsx_links[0]
             elif building_key == "shkolnaya" and len(xlsx_links) >= 2:
@@ -152,7 +156,7 @@ def download_file(url, filename='schedule.xlsx'):
         return False
 
 def get_schedule_text(building_key, group_name):
-    """Парсит файл и возвращает текст расписания для конкретной группы."""
+    """Парсит файл и возвращает текст расписания для конкретной группы в HTML."""
     url, filename = get_download_link(building_key)
     if not url:
         return "⚠️ Не удалось найти ссылку на файл."
@@ -182,9 +186,10 @@ def get_schedule_text(building_key, group_name):
         if col_index is None:
             return f"❌ В файле не найдена колонка с группой {group_name}."
 
-        text = f"📅 **Расписание для {group_name}**\n"
+        # Используем HTML-теги вместо Markdown
+        text = f"📅 <b>Расписание для {group_name}</b>\n"
         text += f"🏫 {BUILDINGS[building_key]}\n"
-        text += f"📆 **На {date_str}**\n\n"
+        text += f"📆 <b>На {date_str}</b>\n\n"
         
         has_lessons = False
         for i in range(len(df)):
@@ -202,10 +207,15 @@ def get_schedule_text(building_key, group_name):
             
             if time_val:
                 has_lessons = True
-                text += f"🕒 **{time_val.strip()}**\n📖 {str(lesson_val).strip()}\n\n"
+                # Экранируем возможные символы HTML в тексте
+                safe_time = str(time_val).strip().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                safe_lesson = str(lesson_val).strip().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                
+                text += f"🕒 <b>{safe_time}</b>\n"
+                text += f"📖 {safe_lesson}\n\n"
 
         if not has_lessons:
-            return f"📅 **Расписание для {group_name}**\nНа {date_str} пар нет."
+            return f"📅 <b>Расписание для {group_name}</b>\nНа {date_str} пар нет."
         return text
     except Exception as e:
         logging.error(f"Ошибка чтения Excel: {e}")
@@ -241,21 +251,20 @@ async def building_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
     building_key = query.data
     context.user_data['building'] = building_key
     
-    # В зависимости от выбранного корпуса, берем нужный список групп
     if building_key == "sobin":
         groups_to_show = GROUPS_SOBIN
     elif building_key == "shkolnaya":
         groups_to_show = GROUPS_SHKOLNAYA
     else:
-        groups_to_show = [] # На всякий случай
+        groups_to_show = []
         
-    # Создаем клавиатуру
     keyboard = []
     for g in groups_to_show:
         keyboard.append([InlineKeyboardButton(g, callback_data=g)])
     
-    # Если список пуст, покажем сообщение об ошибке (чтобы бот не завис)
-    if not keyboard:
+    keyboard.append([InlineKeyboardButton("⬅️ Назад к выбору корпуса", callback_data="back_to_buildings")])
+    
+    if not groups_to_show:
         await query.edit_message_text("Для этого корпуса пока не добавлены группы. Обратитесь к администратору.")
         return ConversationHandler.END
         
@@ -266,6 +275,23 @@ async def building_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=reply_markup
     )
     return CHOOSING_GROUP
+
+async def back_to_buildings(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Возвращает пользователя к выбору корпуса."""
+    query = update.callback_query
+    await query.answer()
+    
+    keyboard = [
+        [InlineKeyboardButton("пл. Собина, 1", callback_data="sobin")],
+        [InlineKeyboardButton("ул. Школьная, 4", callback_data="shkolnaya")]
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    
+    await query.edit_message_text(
+        "Выбери корпус:",
+        reply_markup=reply_markup
+    )
+    return CHOOSING_BUILDING
 
 async def group_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Сохраняем выбор группы."""
@@ -289,7 +315,16 @@ async def group_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Настройка отменена.")
+    """Сбрасывает настройки для текущего чата."""
+    chat_id = str(update.effective_chat.id)
+    
+    if chat_id in group_settings:
+        del group_settings[chat_id]
+        save_json(SETTINGS_FILE, group_settings)
+        await update.message.reply_text("Настройки для этой группы сброшены. Чтобы начать заново, отправь /start.")
+    else:
+        await update.message.reply_text("Настройки не найдены. Отправь /start, чтобы начать.")
+        
     return ConversationHandler.END
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -313,7 +348,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
         schedule_text = await asyncio.to_thread(get_schedule_text, building, group)
         
-        await update.message.reply_text(schedule_text, parse_mode='Markdown')
+        # Отправляем без цитаты, используем HTML
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=schedule_text,
+            parse_mode='HTML'
+        )
+        
         await status_msg.delete()
 
 def get_next_study_day():
@@ -321,7 +362,6 @@ def get_next_study_day():
     msk_tz = pytz.timezone('Europe/Moscow')
     now = datetime.now(msk_tz)
     
-    # Если сегодня пятница (4), суббота (5) или воскресенье (6)
     if now.weekday() == 4:
         next_day = now + timedelta(days=3)
     elif now.weekday() == 5:
@@ -337,7 +377,7 @@ def is_next_study_day(filename):
     """Проверяет, относится ли файл к следующему учебному дню."""
     try:
         decoded_filename = urllib.parse.unquote(filename)
-        date_part = decoded_filename.split('-')[0] # "15.12"
+        date_part = decoded_filename.split('-')[0]
         
         msk_tz = pytz.timezone('Europe/Moscow')
         current_year = datetime.now(msk_tz).year
@@ -391,7 +431,7 @@ async def check_for_updates(context: ContextTypes.DEFAULT_TYPE):
                                 await context.bot.send_message(
                                     chat_id=chat_id, 
                                     text=text, 
-                                    parse_mode='Markdown'
+                                    parse_mode='HTML'
                                 )
                                 
                                 group_settings[chat_id]['last_notified_date'] = target_date_str
@@ -412,16 +452,19 @@ def main():
         entry_points=[CommandHandler("start", start)],
         states={
             CHOOSING_BUILDING: [CallbackQueryHandler(building_chosen)],
-            CHOOSING_GROUP: [CallbackQueryHandler(group_chosen)],
+            CHOOSING_GROUP: [
+                CallbackQueryHandler(group_chosen),
+                CallbackQueryHandler(back_to_buildings, pattern="^back_to_buildings$")
+            ],
         },
-        fallbacks=[CommandHandler("cancel", cancel)]
+        fallbacks=[CommandHandler("cancel", cancel)],
+        per_message=False
     )
     app.add_handler(conv_handler)
 
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
     job_queue = app.job_queue
-    # Запускаем проверку каждые 15 минут. Внутри функции есть фильтр по времени.
     job_queue.run_repeating(check_for_updates, interval=15*60, first=10)
 
     app.run_polling()
