@@ -14,15 +14,15 @@ WORKDIR /app
 # Создаем виртуальное окружение
 RUN python3 -m venv /opt/venv
 
-# Добавляем venv в PATH, чтобы команды python и pip использовали его
+# Добавляем venv в PATH
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Копируем зависимости и устанавливаем их в виртуальное окружение
+# Копируем зависимости и устанавливаем их
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Копируем код бота
 COPY bot.py .
 
-# Запускаем бота (теперь используется python из venv)
+# Запускаем бота
 CMD ["python", "bot.py"]
