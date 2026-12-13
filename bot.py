@@ -305,7 +305,6 @@ async def welcome_on_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not update.my_chat_member:
         return
 
-    # Используем логику из официального примера для надежного определения смены статуса
     chat_member_update = update.my_chat_member
     status_change = chat_member_update.difference().get("status")
     old_is_member, new_is_member = chat_member_update.difference().get("is_member", (None, None))
@@ -314,22 +313,13 @@ async def welcome_on_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     old_status, new_status = status_change
-    
-    # Проверяем, был ли бот участником раньше и стал ли им сейчас
-    was_member = old_status in [
-        ChatMember.MEMBER, ChatMember.OWNER, ChatMember.ADMINISTRATOR
-    ] or (old_status == ChatMember.RESTRICTED and old_is_member is True)
-    
-    is_member = new_status in [
-        ChatMember.MEMBER, ChatMember.OWNER, ChatMember.ADMINISTRATOR
-    ] or (new_status == ChatMember.RESTRICTED and new_is_member is True)
+    was_member = old_status in [ChatMember.MEMBER, ChatMember.OWNER, ChatMember.ADMINISTRATOR] or (old_status == ChatMember.RESTRICTED and old_is_member is True)
+    is_member = new_status in [ChatMember.MEMBER, ChatMember.OWNER, ChatMember.ADMINISTRATOR] or (new_status == ChatMember.RESTRICTED and new_is_member is True)
 
-    # Если бот не был участником и стал им — это добавление в группу
     if not was_member and is_member:
         chat_id = str(update.effective_chat.id)
         chat_type = update.effective_chat.type
         
-        # Реагируем только на группы и супергруппы
         if chat_type not in ["group", "supergroup"]:
             return
 
