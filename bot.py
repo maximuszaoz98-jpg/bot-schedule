@@ -383,16 +383,14 @@ async def group_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     
-    # ЗАЩИТА: Если пришло название корпуса, значит, это не выбор группы, а ошибка
+    # Защита: если пришло название корпуса или системная кнопка, игнорируем
     if query.data in ["sobin", "shkolnaya", "back_to_buildings", "change_settings", "keep_settings"]:
-        # Вместо сохранения, просто игнорируем или просим выбрать заново
-        # Но лучше вернуть пользователя к выбору корпуса
         logging.warning(f"Получен callback корпуса в group_chosen: {query.data}")
-        await query.edit_message_text("Пожалуйста, выбери группу из списка ниже (нажми на кнопку с названием группы).")
+        await query.edit_message_text("Пожалуйста, выбери группу из списка ниже.")
         return CHOOSING_GROUP
         
     group_name = query.data
-    building_key = context.user_data.get('building') # Безопасно получаем корпус
+    building_key = context.user_data.get('building')
     
     if not building_key:
         await query.edit_message_text("Ошибка: корпус не выбран. Начни заново с /start.")
@@ -535,16 +533,19 @@ def main():
     app.add_handler(ChatMemberHandler(welcome_on_add, ChatMemberHandler.MY_CHAT_MEMBER))
 
     conv_handler = ConversationHandler(
-        entry_points=[CommandHandler("start", start)],
+        entry_points=[
+            CommandHandler("start", start),
+            # ВАЖНО: Позволяет запустить диалог нажатием на кнопку корпуса
+            CallbackQueryHandler(building_chosen, pattern="^(sobin|shkolnaya)$")
+        ],
         states={
             CHOOSING_BUILDING: [
                 CallbackQueryHandler(handle_start_choice, pattern="^(change_settings|keep_settings)$"),
                 CallbackQueryHandler(building_chosen, pattern="^(sobin|shkolnaya)$")
             ],
             CHOOSING_GROUP: [
-                # ВАЖНО: Сначала обрабатываем "Назад", чтобы group_chosen его не перехватил
+                # Сначала "Назад", потом выбор группы
                 CallbackQueryHandler(back_to_buildings, pattern="^back_to_buildings$"),
-                # Затем уже выбор группы (все остальные callback_data)
                 CallbackQueryHandler(group_chosen)
             ],
         },
@@ -558,7 +559,9 @@ def main():
     job_queue = app.job_queue
     job_queue.run_repeating(check_for_updates, interval=15*60, first=10)
 
+    # ВАЖНО: Явно указываем, какие обновления мы хотим получать
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == '__main__':
+    main()
     main()
