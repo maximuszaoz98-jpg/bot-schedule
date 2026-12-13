@@ -393,8 +393,21 @@ async def group_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     
+    # ЗАЩИТА: Если пришло название корпуса, значит, это не выбор группы, а ошибка
+    if query.data in ["sobin", "shkolnaya", "back_to_buildings", "change_settings", "keep_settings"]:
+        # Вместо сохранения, просто игнорируем или просим выбрать заново
+        # Но лучше вернуть пользователя к выбору корпуса
+        logging.warning(f"Получен callback корпуса в group_chosen: {query.data}")
+        await query.edit_message_text("Пожалуйста, выбери группу из списка ниже (нажми на кнопку с названием группы).")
+        return CHOOSING_GROUP
+        
     group_name = query.data
-    building_key = context.user_data['building']
+    building_key = context.user_data.get('building') # Безопасно получаем корпус
+    
+    if not building_key:
+        await query.edit_message_text("Ошибка: корпус не выбран. Начни заново с /start.")
+        return ConversationHandler.END
+
     chat_id = str(update.effective_chat.id)
     
     group_settings[chat_id] = {
@@ -407,19 +420,6 @@ async def group_chosen(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"✅ Настройки сохранены!\nКорпус: {BUILDINGS[building_key]}\nГруппа: {group_name}\n\n"
         "Теперь просто напиши `.расписание`, чтобы получить актуальное расписание."
     )
-    return ConversationHandler.END
-
-async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Сбрасывает настройки для текущего чата."""
-    chat_id = str(update.effective_chat.id)
-    
-    if chat_id in group_settings:
-        del group_settings[chat_id]
-        save_json(SETTINGS_FILE, group_settings)
-        await update.message.reply_text("Настройки для этой группы сброшены. Чтобы начать заново, отправь /start.")
-    else:
-        await update.message.reply_text("Настройки не найдены. Отправь /start, чтобы начать.")
-        
     return ConversationHandler.END
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
