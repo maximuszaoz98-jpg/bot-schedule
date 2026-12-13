@@ -238,13 +238,69 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обработчик команды /start."""
     chat_id = str(update.effective_chat.id)
     
+    # Если группа уже настроена, спрашиваем, хочет ли пользователь изменить настройки
     if chat_id in group_settings:
-        await update.message.reply_text(f"Бот уже настроен для группы {group_settings[chat_id]['group']}.")
-        return ConversationHandler.END
-
+        current_group = group_settings[chat_id]['group']
+        keyboard = [
+            [InlineKeyboardButton("Изменить настройки", callback_data="change_settings")],
+            [InlineKeyboardButton("Оставить как есть", callback_data="keep_settings")]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await update.message.reply_text(
+            f"Бот уже настроен для группы {current_group}.\nХочешь изменить настройки?",
+            reply_markup=reply_markup
+        )
+        return CHOOSING_BUILDING # Переходим в состояние выбора, но с другим сценарием
+    
+    # Если не настроен, запускаем стандартный выбор
     await send_building_selection(chat_id, context)
     return CHOOSING_BUILDING
 
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Сбрасывает настройки для текущего чата."""
+    chat_id = str(update.effective_chat.id)
+    
+    if chat_id in group_settings:
+        del group_settings[chat_id]
+        save_json(SETTINGS_FILE, group_settings)
+        await update.message.reply_text("Настройки для этой группы сброшены. Чтобы начать заново, отправь /start.")
+    else:
+        await update.message.reply_text("Настройки не найдены. Отправь /start, чтобы начать.")
+        
+    return ConversationHandler.END
+
+async def handle_start_choice(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Обрабатывает выбор: изменить настройки или оставить."""
+    query = update.callback_query
+    await query.answer()
+    
+    if query.data == "change_settings":
+        # Пользователь хочет изменить настройки. Очищаем старые и начинаем заново
+        chat_id = str(update.effective_chat.id)
+        if chat_id in group_settings:
+            del group_settings[chat_id]
+            save_json(SETTINGS_FILE, group_settings)
+        
+        await query.edit_message_text("Хорошо, давай настроим заново. Выбери корпус:")
+        
+        # Отправляем клавиатуру выбора корпуса
+        keyboard = [
+            [InlineKeyboardButton("пл. Собина, 1", callback_data="sobin")],
+            [InlineKeyboardButton("ул. Школьная, 4", callback_data="shkolnaya")]
+        ]
+        reply_markup = InlineKeyboardMarkup(keyboard)
+        
+        await context.bot.send_message(
+            chat_id=update.effective_chat.id,
+            text="Выбери корпус:",
+            reply_markup=reply_markup
+        )
+        return CHOOSING_BUILDING # Переходим в состояние выбора корпуса
+        
+    elif query.data == "keep_settings":
+        await query.edit_message_text("Хорошо, оставляем текущие настройки.")
+        return ConversationHandler.END
 async def welcome_on_add(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Срабатывает при добавлении бота в группу."""
     # Проверяем, что это именно наш бот добавился
